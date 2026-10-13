@@ -23,6 +23,7 @@ import org.apache.flink.connector.jdbc.core.database.dialect.JdbcDialect;
 import org.apache.flink.connector.jdbc.core.database.dialect.JdbcDialectConverter;
 import org.apache.flink.connector.jdbc.datasource.connections.SimpleJdbcConnectionProvider;
 import org.apache.flink.connector.jdbc.gaussdb.table.GaussdbExtendOptions;
+import org.apache.flink.connector.jdbc.gaussdb.table.executor.GaussdbOrderedStatementExecutor;
 import org.apache.flink.connector.jdbc.gaussdb.table.executor.GaussdbUpsertStatementExecutor;
 import org.apache.flink.connector.jdbc.internal.JdbcOutputFormat;
 import org.apache.flink.connector.jdbc.internal.executor.JdbcBatchStatementExecutor;
@@ -126,6 +127,9 @@ public class GaussdbJdbcOutputFormatBuilder implements Serializable {
     private static JdbcBatchStatementExecutor<RowData> createBufferReduceExecutor(
             JdbcDmlOptions opt, GaussdbExtendOptions spt, LogicalType[] fieldTypes) {
         checkArgument(opt.getKeyFields().isPresent());
+        if (spt.isIgnoreNullWhenUpdate()) {
+            return new GaussdbOrderedStatementExecutor(opt, fieldTypes);
+        }
         JdbcDialect dialect = opt.getDialect();
         String tableName = opt.getTableName();
         String[] pkNames = opt.getKeyFields().get();
