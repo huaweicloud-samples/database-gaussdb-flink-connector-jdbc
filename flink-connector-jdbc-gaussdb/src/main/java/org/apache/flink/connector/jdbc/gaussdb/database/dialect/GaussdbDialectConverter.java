@@ -20,13 +20,14 @@ package org.apache.flink.connector.jdbc.gaussdb.database.dialect;
 
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.connector.jdbc.core.database.dialect.AbstractDialectConverter;
-import org.apache.flink.connector.jdbc.gaussdb.table.GaussdbFieldObject;
+import org.apache.flink.connector.jdbc.gaussdb.table.GaussdbWrapperRowData;
 import org.apache.flink.connector.jdbc.statement.FieldNamedPreparedStatement;
 import org.apache.flink.table.data.GenericArrayData;
-import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
+import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.StringData;
 import org.apache.flink.table.data.TimestampData;
+import org.apache.flink.table.data.DecimalData;
 import org.apache.flink.table.types.logical.ArrayType;
 import org.apache.flink.table.types.logical.LogicalType;
 import org.apache.flink.table.types.logical.LogicalTypeRoot;
@@ -50,9 +51,49 @@ import java.sql.SQLException;
 public class GaussdbDialectConverter extends AbstractDialectConverter {
 
     private static final long serialVersionUID = 1L;
+    private final RowType diagnosticRowType;
+    private String diagnosticTable = "<unknown>";
+    private String[] diagnosticFields;
+    private String diagnosticOperation = "WRITE";
+
+    public void setWriteContext(String table, String[] fields, String operation) {
+        diagnosticTable = table;
+        diagnosticFields = fields.clone();
+        diagnosticOperation = operation;
+    }
+
+    public SQLException fieldFailure(RowData row, int rowIndex, int parameterIndex,
+            String stage, Exception cause) {
+        String javaType = "<unavailable>";
+        try {
+            Object value = row instanceof GenericRowData
+                    ? ((GenericRowData) row).getField(rowIndex)
+                    : RowData.createFieldGetter(diagnosticRowType.getTypeAt(rowIndex), rowIndex)
+                            .getFieldOrNull(row);
+            javaType = value == null ? "null" : value.getClass().getName();
+        } catch (RuntimeException ignored) {
+            // Error reporting must not mask the original conversion failure.
+        }
+        String field = diagnosticFields == null
+                ? diagnosticRowType.getFieldNames().get(rowIndex) : diagnosticFields[rowIndex];
+        String message = "GaussDB JDBC field binding failed [table=" + diagnosticTable
+                + ", operation=" + diagnosticOperation + ", rowKind=" + row.getRowKind()
+                + ", field=" + field + ", fieldIndex=" + (rowIndex + 1)
+                + ", parameterIndex=" + (parameterIndex < 0 ? "unknown" : Integer.toString(parameterIndex + 1))
+                + ", flinkType=" + diagnosticRowType.getTypeAt(rowIndex).asSummaryString()
+                + ", javaType=" + javaType + ", stage=" + stage
+                + "]. Indexes are 1-based; field values omitted.";
+        if (cause instanceof SQLException) {
+            SQLException sql = (SQLException) cause;
+            return new SQLException(message, sql.getSQLState(), sql.getErrorCode(), cause);
+        }
+        return new SQLException(message, cause);
+    }
+
 
     protected GaussdbDialectConverter(RowType rowType) {
         super(rowType);
+        diagnosticRowType = rowType;
     }
 
     @Override
@@ -84,7 +125,7 @@ public class GaussdbDialectConverter extends AbstractDialectConverter {
         LogicalTypeRoot root = type.getTypeRoot();
         if (root == LogicalTypeRoot.ARRAY) {
             // note: Writing ARRAY type is not yet supported by GaussdbQL dialect now.
-            return (val, index, statement) -> {
+            return (val, rowIndex, stateIndex, statement) -> {
                 throw new IllegalStateException(
                         String.format(
                                 "Writing ARRAY type is not yet supported in JDBC:%s.",
@@ -116,10 +157,6 @@ public class GaussdbDialectConverter extends AbstractDialectConverter {
         return "Gaussdb";
     }
 
-    /**
-     * Convert a Flink internal type to its JDBC-compatible Java equivalent.
-     * The GaussDB driver cannot handle Flink types like BinaryStringData, TimestampData, etc.
-     */
     public static Object toJdbcObject(Object value) {
         if (value == null) {
             return null;
@@ -130,22 +167,31 @@ public class GaussdbDialectConverter extends AbstractDialectConverter {
         if (value instanceof TimestampData) {
             return ((TimestampData) value).toTimestamp();
         }
+        if (value instanceof DecimalData) {
+            return ((DecimalData) value).toBigDecimal();
+        }
         return value;
     }
 
     @Override
     public FieldNamedPreparedStatement toExternal(
             RowData rowData, FieldNamedPreparedStatement statement) throws SQLException {
-        for (int index = 0; index < rowData.getArity(); index++) {
-            if (rowData.isNullAt(index)) {
-                statement.setNull(index, java.sql.Types.NULL);
-            } else {
-                Object field = ((GenericRowData) rowData).getField(index);
-                // Unwrap GaussdbFieldObject if present
-                if (field instanceof GaussdbFieldObject) {
-                    field = ((GaussdbFieldObject) field).getField();
-                }
-                statement.setObject(index, toJdbcObject(field));
+        GaussdbWrapperRowData gaussdbWrapperRowData = null;
+        int fieldCount = rowData.getArity();
+        if (rowData instanceof GaussdbWrapperRowData) {
+            gaussdbWrapperRowData = (GaussdbWrapperRowData) rowData;
+            rowData = gaussdbWrapperRowData.getRowData();
+            fieldCount = gaussdbWrapperRowData.getArity();
+        }
+        for (int index = 0; index < fieldCount; index++) {
+            Integer rowIndex = index;
+            if (gaussdbWrapperRowData != null) {
+                rowIndex = gaussdbWrapperRowData.getFieldIndex(index);
+            }
+            try {
+                toExternalConverters[rowIndex].serialize(rowData, rowIndex, index, statement);
+            } catch (SQLException | RuntimeException failure) {
+                throw fieldFailure(rowData, rowIndex, index, "CONVERT_OR_BIND", failure);
             }
         }
         return statement;

@@ -19,17 +19,20 @@
 package org.apache.flink.connector.jdbc.gaussdb.table.executor;
 
 import org.apache.flink.connector.jdbc.core.database.dialect.JdbcDialect;
+import org.apache.flink.connector.jdbc.core.database.dialect.JdbcDialectConverter;
 import org.apache.flink.connector.jdbc.gaussdb.database.dialect.GaussdbDialectConverter;
+import org.apache.flink.connector.jdbc.gaussdb.table.GaussdbWrapperRowData;
 import org.apache.flink.connector.jdbc.internal.executor.JdbcBatchStatementExecutor;
 import org.apache.flink.connector.jdbc.internal.options.JdbcDmlOptions;
 import org.apache.flink.connector.jdbc.statement.FieldNamedPreparedStatement;
 import org.apache.flink.table.data.RowData;
+import org.apache.flink.table.data.GenericRowData;
+import org.apache.flink.table.types.logical.RowType;
 import org.apache.flink.table.types.logical.LogicalType;
 import org.apache.flink.types.RowKind;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -43,12 +46,15 @@ public final class GaussdbOrderedStatementExecutor implements JdbcBatchStatement
     private final RowData.FieldGetter[] getters;
     private final List<PendingStatement> buffer = new ArrayList<>();
     private Connection connection;
+    private final JdbcDialectConverter converter;
 
     public GaussdbOrderedStatementExecutor(JdbcDmlOptions options, LogicalType[] fieldTypes) {
         dialect = options.getDialect();
         tableName = options.getTableName();
         fieldNames = options.getFieldNames();
         keyFields = options.getKeyFields().get();
+        converter = dialect.getRowConverter(RowType.of(fieldTypes));
+        ((GaussdbDialectConverter) converter).setWriteContext(tableName, fieldNames, "ORDERED_UPSERT_OR_DELETE");
         getters = new RowData.FieldGetter[fieldTypes.length];
         for (int i = 0; i < getters.length; i++) {
             getters[i] = RowData.createFieldGetter(fieldTypes[i], i);
@@ -61,7 +67,7 @@ public final class GaussdbOrderedStatementExecutor implements JdbcBatchStatement
     }
 
     @Override
-    public void addToBatch(RowData row) {
+    public void addToBatch(RowData row) throws SQLException {
         boolean delete =
                 row.getRowKind() == RowKind.DELETE || row.getRowKind() == RowKind.UPDATE_BEFORE;
         if (!delete
@@ -70,21 +76,38 @@ public final class GaussdbOrderedStatementExecutor implements JdbcBatchStatement
             throw new IllegalArgumentException("Unsupported row kind: " + row.getRowKind());
         }
         List<String> columns = new ArrayList<>();
-        List<Object> values = new ArrayList<>();
+        List<Integer> indexes = new ArrayList<>();
+        GenericRowData snapshot = new GenericRowData(row.getArity());
+        snapshot.setRowKind(row.getRowKind());
         for (int i = 0; i < fieldNames.length; i++) {
-            if (delete ? Arrays.asList(keyFields).contains(fieldNames[i]) : !row.isNullAt(i)) {
-                columns.add(fieldNames[i]);
-                Object value = GaussdbDialectConverter.toJdbcObject(getters[i].getFieldOrNull(row));
-                // Snapshot mutable binary values before the source reuses its RowData.
-                values.add(value instanceof byte[] ? ((byte[]) value).clone() : value);
+            try {
+                if (delete ? Arrays.asList(keyFields).contains(fieldNames[i]) : !row.isNullAt(i)) {
+                    columns.add(fieldNames[i]);
+                    indexes.add(i);
+                    Object value = getters[i].getFieldOrNull(row);
+                    // Snapshot mutable binary values before the source reuses its RowData.
+                    snapshot.setField(i, value instanceof byte[] ? ((byte[]) value).clone() : value);
+                }
+            } catch (RuntimeException failure) {
+                throw ((GaussdbDialectConverter) converter).fieldFailure(
+                        row, i, -1, "EXTRACT", failure);
             }
         }
         String[] names = columns.toArray(new String[0]);
         String sql =
                 delete
                         ? dialect.getDeleteStatement(tableName, names)
-                        : dialect.getUpsertStatement(tableName, names, keyFields).get();
-        buffer.add(new PendingStatement(sql, names, values.toArray()));
+                        : upsertSql(dialect, tableName, names, keyFields);
+        buffer.add(new PendingStatement(sql, names,
+                new GaussdbWrapperRowData(snapshot, indexes.toArray(new Integer[0]))));
+    }
+
+    public static String upsertSql(
+            JdbcDialect dialect, String table, String[] columns, String[] keys) {
+        if (Arrays.asList(keys).containsAll(Arrays.asList(columns))) {
+            return dialect.getInsertIntoStatement(table, columns) + " ON DUPLICATE KEY UPDATE NOTHING";
+        }
+        return dialect.getUpsertStatement(table, columns, keys).get();
     }
 
     @Override
@@ -104,14 +127,7 @@ public final class GaussdbOrderedStatementExecutor implements JdbcBatchStatement
                             connection, first.sql, first.columns);
             try {
                 for (int i = start; i < end; i++) {
-                    Object[] values = buffer.get(i).values;
-                    for (int j = 0; j < values.length; j++) {
-                        if (values[j] == null) {
-                            statement.setNull(j, Types.NULL);
-                        } else {
-                            statement.setObject(j, values[j]);
-                        }
-                    }
+                    converter.toExternal(buffer.get(i).row, statement);
                     statement.addBatch();
                 }
                 statement.executeBatch();
@@ -132,12 +148,12 @@ public final class GaussdbOrderedStatementExecutor implements JdbcBatchStatement
     private static final class PendingStatement {
         private final String sql;
         private final String[] columns;
-        private final Object[] values;
+        private final RowData row;
 
-        private PendingStatement(String sql, String[] columns, Object[] values) {
+        private PendingStatement(String sql, String[] columns, RowData row) {
             this.sql = sql;
             this.columns = columns;
-            this.values = values;
+            this.row = row;
         }
     }
 }

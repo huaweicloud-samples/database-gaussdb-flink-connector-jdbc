@@ -23,8 +23,8 @@ import org.apache.flink.connector.jdbc.core.database.dialect.JdbcDialect;
 import org.apache.flink.connector.jdbc.core.database.dialect.JdbcDialectConverter;
 import org.apache.flink.connector.jdbc.datasource.connections.SimpleJdbcConnectionProvider;
 import org.apache.flink.connector.jdbc.gaussdb.table.GaussdbExtendOptions;
+import org.apache.flink.connector.jdbc.gaussdb.database.dialect.GaussdbDialectConverter;
 import org.apache.flink.connector.jdbc.gaussdb.table.executor.GaussdbOrderedStatementExecutor;
-import org.apache.flink.connector.jdbc.gaussdb.table.executor.GaussdbUpsertStatementExecutor;
 import org.apache.flink.connector.jdbc.internal.JdbcOutputFormat;
 import org.apache.flink.connector.jdbc.internal.executor.JdbcBatchStatementExecutor;
 import org.apache.flink.connector.jdbc.internal.executor.TableBufferReducedStatementExecutor;
@@ -120,7 +120,7 @@ public class GaussdbJdbcOutputFormatBuilder implements Serializable {
                                     dmlOptions.getDialect(),
                                     dmlOptions.getFieldNames(),
                                     logicalTypes,
-                                    sql));
+                                    sql, dmlOptions.getTableName()));
         }
     }
 
@@ -141,27 +141,29 @@ public class GaussdbJdbcOutputFormatBuilder implements Serializable {
                 Arrays.stream(pkFields).mapToObj(f -> fieldTypes[f]).toArray(LogicalType[]::new);
 
         return new TableBufferReducedStatementExecutor(
-                new GaussdbUpsertStatementExecutor(opt, spt, fieldTypes),
+                createSimpleRowExecutor(dialect, opt.getFieldNames(), fieldTypes,
+                        GaussdbOrderedStatementExecutor.upsertSql(dialect, tableName, opt.getFieldNames(), pkNames), tableName, "UPSERT"),
                 createDeleteExecutor(dialect, tableName, pkNames, pkTypes),
                 createRowKeyExtractor(fieldTypes, pkFields));
     }
 
     private static JdbcBatchStatementExecutor<RowData> createSimpleBufferedExecutor(
-            JdbcDialect dialect, String[] fieldNames, LogicalType[] fieldTypes, String sql) {
+            JdbcDialect dialect, String[] fieldNames, LogicalType[] fieldTypes, String sql, String tableName) {
 
         return new TableBufferedStatementExecutor(
-                createSimpleRowExecutor(dialect, fieldNames, fieldTypes, sql));
+                createSimpleRowExecutor(dialect, fieldNames, fieldTypes, sql, tableName, "INSERT"));
     }
 
     private static JdbcBatchStatementExecutor<RowData> createDeleteExecutor(
             JdbcDialect dialect, String tableName, String[] pkNames, LogicalType[] pkTypes) {
         String deleteSql = dialect.getDeleteStatement(tableName, pkNames);
-        return createSimpleRowExecutor(dialect, pkNames, pkTypes, deleteSql);
+        return createSimpleRowExecutor(dialect, pkNames, pkTypes, deleteSql, tableName, "DELETE");
     }
 
     private static JdbcBatchStatementExecutor<RowData> createSimpleRowExecutor(
-            JdbcDialect dialect, String[] fieldNames, LogicalType[] fieldTypes, final String sql) {
+            JdbcDialect dialect, String[] fieldNames, LogicalType[] fieldTypes, final String sql, String tableName, String operation) {
         final JdbcDialectConverter rowConverter = dialect.getRowConverter(RowType.of(fieldTypes));
+        ((GaussdbDialectConverter) rowConverter).setWriteContext(tableName, fieldNames, operation);
         return new TableSimpleStatementExecutor(
                 connection ->
                         FieldNamedPreparedStatement.prepareStatement(connection, sql, fieldNames),
