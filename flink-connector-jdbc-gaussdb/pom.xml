@@ -6,10 +6,11 @@
     <parent>
         <groupId>com.huaweicloud.gaussdb.flink</groupId>
         <artifactId>flink-connector-jdbc-gaussdb-parent</artifactId>
-        <version>3.3.2-1.20</version>
+        <version>3.3.0-1.20</version>
     </parent>
 
     <artifactId>flink-connector-jdbc-gaussdb</artifactId>
+    <version>3.3.2-1.20</version>
     <name>Flink : Connectors : JDBC : GaussDB</name>
 
     <packaging>jar</packaging>
