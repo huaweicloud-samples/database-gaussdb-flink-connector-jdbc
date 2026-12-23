@@ -3,6 +3,8 @@
   <p align="center">专为 Flink 1.17 设计的 GaussDB CDC 连接器，支持实时捕获数据变更</p>
 </p>
 
+> **HCS 透明多写实例**请使用 [Flink CDC 2.3 透明多写专用模块](../flink-connector-gaussdb-cdc-2.3-transparent-multi-write/README.md)（Flink 1.13–1.16）。先完成[实例前置操作](../README.md#透明多写实例前置操作)，使用 CMS 租户入口和专用并行逻辑复制槽。请勿与本模块同时加载。
+
 ## 目录
 
 - [项目介绍](#项目介绍)

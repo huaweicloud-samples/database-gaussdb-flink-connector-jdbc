@@ -64,7 +64,7 @@ class ReplicationApiPerfITCase {
 
     @BeforeAll
     void setUp() throws Exception {
-        assumeThat(Boolean.getBoolean("gaussdb.test.enabled"))
+        assumeThat(Boolean.parseBoolean(System.getProperty("gaussdb.test.enabled")))
                 .as("GaussDB integration test disabled")
                 .isTrue();
 

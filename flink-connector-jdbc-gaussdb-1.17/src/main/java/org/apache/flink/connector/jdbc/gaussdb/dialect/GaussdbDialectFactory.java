@@ -26,6 +26,7 @@ import org.apache.flink.connector.jdbc.dialect.JdbcDialectFactory;
  * Factory for GaussdbDialect.
  *
  * <p>Supports two URL schemes depending on which GaussDB JDBC driver is deployed:
+ *
  * <ul>
  *   <li>jdbc:gaussdb:// - used by gaussdbjdbc.jar (com.huawei.gaussdb.jdbc.Driver)
  *   <li>jdbc:postgresql:// - used by gsjdbc4.jar (org.postgresql.Driver)

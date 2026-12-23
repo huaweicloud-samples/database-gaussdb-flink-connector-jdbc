@@ -42,6 +42,7 @@ under the License.
     </modules>
 
     <properties>
+        <rootDir>${maven.multiModuleProjectDirectory}</rootDir>
         <flink.version>1.20.0</flink.version>
         <scala.binary.version>2.12</scala.binary.version>
         <scala-library.version>2.12.7</scala-library.version>
@@ -49,7 +50,7 @@ under the License.
         <junit4.version>4.13.2</junit4.version>
         <junit5.version>5.10.1</junit5.version>
         <assertj.version>3.24.2</assertj.version>
-        <testcontainers.version>1.20.1</testcontainers.version>
+        <testcontainers.version>1.21.4</testcontainers.version>
         <mockito.version>3.12.4</mockito.version>
 
         <japicmp.referenceVersion>3.0.0-1.16</japicmp.referenceVersion>
@@ -389,6 +390,10 @@ under the License.
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-checkstyle-plugin</artifactId>
+                <configuration>
+                    <configLocation>${rootDir}/tools/maven/checkstyle.xml</configLocation>
+                    <suppressionsLocation>${rootDir}/tools/maven/suppressions.xml</suppressionsLocation>
+                </configuration>
             </plugin>
             <plugin>
                 <groupId>com.diffplug.spotless</groupId>
@@ -522,6 +527,19 @@ under the License.
     </build>
 
     <profiles>
+        <!-- Requires the separately installed CloudNative 507 JDBC driver. -->
+        <profile>
+            <id>transparent-multi-write</id>
+            <activation>
+                <property>
+                    <name>transparent-multi-write</name>
+                    <value>true</value>
+                </property>
+            </activation>
+            <modules>
+                <module>flink-connector-gaussdb-cdc-2.3-transparent-multi-write</module>
+            </modules>
+        </profile>
         <profile>
             <id>snapshot</id>
             <distributionManagement>

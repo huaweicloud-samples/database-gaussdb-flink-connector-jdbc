@@ -22,9 +22,11 @@ import org.apache.flink.connector.jdbc.gaussdb.GaussdbTestBase;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.table.api.EnvironmentSettings;
 import org.apache.flink.table.api.Table;
+import org.apache.flink.table.api.ValidationException;
 import org.apache.flink.table.api.bridge.java.StreamTableEnvironment;
 import org.apache.flink.types.Row;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -39,9 +41,12 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** The ITCase for GaussDB JDBC Dynamic Table Sink. */
 public class GaussdbJdbcDynamicTableSinkITCase implements GaussdbTestBase {
+
+    private String targetTable;
 
     @Test
     public void testInsertInto() throws Exception {
@@ -51,6 +56,7 @@ public class GaussdbJdbcDynamicTableSinkITCase implements GaussdbTestBase {
                 StreamTableEnvironment.create(env, EnvironmentSettings.inStreamingMode());
 
         String tableName = "test_insert_sink";
+        createTargetTable(tableName, "id INT PRIMARY KEY, name VARCHAR(50), age INT");
 
         // Create sink table
         String createTableDDL =
@@ -95,8 +101,12 @@ public class GaussdbJdbcDynamicTableSinkITCase implements GaussdbTestBase {
                 .containsExactlyInAnyOrder(
                         Row.of(1, "Alice", 20), Row.of(2, "Bob", 25), Row.of(3, "Charlie", 30));
 
-        // Cleanup
-        dropTable(tableName);
+        // The standard 1.17 JDBC sink writes SQL NULL on an update.
+        tEnv.executeSql("INSERT INTO " + tableName + " VALUES (1, CAST(NULL AS STRING), 25)")
+                .await();
+        assertThat(queryTable(tableName))
+                .containsExactlyInAnyOrder(
+                        Row.of(1, null, 25), Row.of(2, "Bob", 25), Row.of(3, "Charlie", 30));
     }
 
     @Test
@@ -107,6 +117,9 @@ public class GaussdbJdbcDynamicTableSinkITCase implements GaussdbTestBase {
                 StreamTableEnvironment.create(env, EnvironmentSettings.inStreamingMode());
 
         String tableName = "test_upsert_sink";
+        createTargetTable(
+                tableName,
+                "user_id VARCHAR(50) PRIMARY KEY, user_name VARCHAR(50), balance DECIMAL(18, 2)");
 
         // Create sink table with upsert mode
         String createTableDDL =
@@ -162,9 +175,6 @@ public class GaussdbJdbcDynamicTableSinkITCase implements GaussdbTestBase {
                         Row.of("user1", "Tom Updated", new BigDecimal("150.00")),
                         Row.of("user2", "Jerry", new BigDecimal("200.00")),
                         Row.of("user3", "New User", new BigDecimal("300.00")));
-
-        // Cleanup
-        dropTable(tableName);
     }
 
     @Test
@@ -175,6 +185,7 @@ public class GaussdbJdbcDynamicTableSinkITCase implements GaussdbTestBase {
                 StreamTableEnvironment.create(env, EnvironmentSettings.inStreamingMode());
 
         String tableName = "test_append_sink";
+        createTargetTable(tableName, "id INT, num BIGINT, ts TIMESTAMP(3)");
 
         // Create sink table without primary key (append mode)
         String createTableDDL =
@@ -214,13 +225,10 @@ public class GaussdbJdbcDynamicTableSinkITCase implements GaussdbTestBase {
         // Verify data
         List<Row> results = queryTableWithTimestamp(tableName);
         assertThat(results).hasSize(3);
-
-        // Cleanup
-        dropTable(tableName);
     }
 
     @Test
-    public void testIgnoreNullWhenUpdate() throws Exception {
+    public void testRejectsUnsupportedIgnoreNullWhenUpdate() throws Exception {
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);
         StreamTableEnvironment tEnv =
@@ -243,7 +251,7 @@ public class GaussdbJdbcDynamicTableSinkITCase implements GaussdbTestBase {
                                 + "  'username' = '%s',"
                                 + "  'password' = '%s',"
                                 + "  'driver' = 'com.huawei.gaussdb.jdbc.Driver',"
-                                + "  'ignore-null-when-update' = 'true'"
+                                + "  'sink.ignore-null-when-update' = 'true'"
                                 + ")",
                         tableName,
                         getMetadata().getJdbcUrl(),
@@ -253,29 +261,14 @@ public class GaussdbJdbcDynamicTableSinkITCase implements GaussdbTestBase {
 
         tEnv.executeSql(createTableDDL);
 
-        // Insert initial data
-        List<Row> initialData = Arrays.asList(Row.of(1, "Alice", 20));
-
-        Table sourceTable1 = tEnv.fromValues(initialData).as("id", "name", "age");
-        tEnv.createTemporaryView("source_table1", sourceTable1);
-        tEnv.executeSql(String.format("INSERT INTO %s SELECT * FROM source_table1", tableName))
-                .await();
-
-        // Update with null value - name should not be updated
-        List<Row> updateData = Arrays.asList(Row.of(1, null, 25));
-
-        Table sourceTable2 = tEnv.fromValues(updateData).as("id", "name", "age");
-        tEnv.createTemporaryView("source_table2", sourceTable2);
-        tEnv.executeSql(String.format("INSERT INTO %s SELECT * FROM source_table2", tableName))
-                .await();
-
-        // Verify data - name should remain "Alice" because null is ignored
-        List<Row> results = queryTable(tableName);
-        assertThat(results).hasSize(1);
-        assertThat(results.get(0)).isEqualTo(Row.of(1, "Alice", 25));
-
-        // Cleanup
-        dropTable(tableName);
+        assertThatThrownBy(
+                        () ->
+                                tEnv.explainSql(
+                                        "INSERT INTO " + tableName + " VALUES (1, 'Alice', 20)"))
+                .isInstanceOf(ValidationException.class)
+                .hasRootCauseInstanceOf(ValidationException.class)
+                .hasStackTraceContaining("Unsupported options")
+                .hasStackTraceContaining("sink.ignore-null-when-update");
     }
 
     private List<Row> queryTable(String tableName) throws SQLException {
@@ -317,14 +310,27 @@ public class GaussdbJdbcDynamicTableSinkITCase implements GaussdbTestBase {
         return results;
     }
 
-    private void dropTable(String tableName) throws SQLException {
+    // The Flink DDL only registers a logical table. Create its JDBC target separately.
+    private void createTargetTable(String tableName, String columns) throws SQLException {
+        executeDDL("CREATE TABLE " + tableName + " (" + columns + ")");
+        targetTable = tableName;
+    }
+
+    @AfterEach
+    void dropTargetTable() throws SQLException {
+        if (targetTable != null) {
+            executeDDL("DROP TABLE IF EXISTS " + targetTable);
+        }
+    }
+
+    private void executeDDL(String ddl) throws SQLException {
         try (Connection conn =
                         DriverManager.getConnection(
                                 getMetadata().getJdbcUrl(),
                                 getMetadata().getUsername(),
                                 getMetadata().getPassword());
                 Statement stmt = conn.createStatement()) {
-            stmt.execute("DROP TABLE IF EXISTS " + tableName);
+            stmt.execute(ddl);
         }
     }
 }

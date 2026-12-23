@@ -3,6 +3,8 @@
 GaussDB CDC Connector 2.4.x，基于稳定的 SourceFunction API，兼容 Flink 1.13–1.17，
 并通过 WAL 逻辑解码（mppdb_decoding）实时捕获数据变更。
 
+> **HCS 透明多写实例**请使用 [Flink CDC 2.3 透明多写专用模块](../flink-connector-gaussdb-cdc-2.3-transparent-multi-write/README.md)（Flink 1.13–1.16）。先完成[实例前置操作](../README.md#透明多写实例前置操作)，使用 CMS 租户入口和专用并行逻辑复制槽。请勿与本模块同时加载。
+
 ## 核心特性
 
 - **多表捕获**：支持正则匹配多张表，同时捕获异构表结构（不同 schema 的表）
