@@ -35,4 +35,5 @@ out/
 tools/flink
 tools/flink-*
 tools/releasing/release
-tools/japicmp-outputflink-connector-gaussdb-cdc-3.6.x/.idea/
+tools/japicmp-output/
+flink-connector-gaussdb-cdc-3.6.x/.idea/
