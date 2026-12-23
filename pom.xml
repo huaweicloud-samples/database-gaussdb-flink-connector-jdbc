@@ -522,6 +522,19 @@ under the License.
     </build>
 
     <profiles>
+        <!-- Requires the separately installed CloudNative 507 JDBC driver. -->
+        <profile>
+            <id>transparent-multi-write</id>
+            <activation>
+                <property>
+                    <name>transparent-multi-write</name>
+                    <value>true</value>
+                </property>
+            </activation>
+            <modules>
+                <module>flink-connector-gaussdb-cdc-2.3-transparent-multi-write</module>
+            </modules>
+        </profile>
         <profile>
             <id>snapshot</id>
             <distributionManagement>
