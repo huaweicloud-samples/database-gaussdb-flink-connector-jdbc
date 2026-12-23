@@ -16,6 +16,7 @@
 
     <properties>
         <flink.version>1.17.2</flink.version>
+        <surefire.module.config>--add-opens=java.base/java.lang=ALL-UNNAMED</surefire.module.config>
         <gaussdb.version>506.0.0.b058-jdk7</gaussdb.version>
         <scala.binary.version>2.12</scala.binary.version>
     </properties>
@@ -62,6 +63,19 @@
         </dependency>
 
         <!-- Test dependencies -->
+        <dependency>
+            <groupId>org.apache.flink</groupId>
+            <artifactId>flink-table-planner_${scala.binary.version}</artifactId>
+            <version>${flink.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.flink</groupId>
+            <artifactId>flink-clients</artifactId>
+            <version>${flink.version}</version>
+            <scope>test</scope>
+        </dependency>
+
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
