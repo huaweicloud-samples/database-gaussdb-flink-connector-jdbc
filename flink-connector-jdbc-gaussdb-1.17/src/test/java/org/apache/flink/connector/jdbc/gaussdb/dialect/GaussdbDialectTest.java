@@ -209,7 +209,7 @@ class GaussdbDialectTest {
     void testDialectFactoryAcceptsURL() {
         GaussdbDialectFactory factory = new GaussdbDialectFactory();
         assertThat(factory.acceptsURL("jdbc:gaussdb://localhost:5432/test")).isTrue();
-        assertThat(factory.acceptsURL("jdbc:postgresql://localhost:5432/test")).isFalse();
+        assertThat(factory.acceptsURL("jdbc:postgresql://localhost:5432/test")).isTrue();
         assertThat(factory.acceptsURL("jdbc:mysql://localhost:3306/test")).isFalse();
     }
 

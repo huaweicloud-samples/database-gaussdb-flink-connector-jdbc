@@ -20,8 +20,12 @@ package org.apache.flink.connector.jdbc.gaussdb.dialect;
 
 import org.apache.flink.connector.jdbc.dialect.JdbcDialect;
 import org.apache.flink.connector.jdbc.dialect.JdbcDialectFactory;
+import org.apache.flink.core.testutils.FilteredClassLoader;
 
 import org.junit.jupiter.api.Test;
+
+import java.net.URL;
+import java.net.URLClassLoader;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -47,9 +51,31 @@ class GaussdbDialectFactoryTest {
     }
 
     @Test
-    void testFactoryRejectsPostgresURL() {
+    void testFactoryAcceptsPostgresURLWithBundledDriver() {
         GaussdbDialectFactory factory = new GaussdbDialectFactory();
-        assertThat(factory.acceptsURL("jdbc:postgresql://localhost:5432/test")).isFalse();
+        assertThat(factory.acceptsURL("jdbc:postgresql://localhost:5432/test")).isTrue();
+    }
+
+    @Test
+    void testFactoryRejectsPostgresURLWithoutGaussdbDriver() throws Exception {
+        // Reload the factory because Class.forName uses its defining loader.
+        Class<?> type = GaussdbDialectFactory.class;
+        ClassLoader parent =
+                new FilteredClassLoader(
+                        type.getClassLoader(),
+                        type.getName(),
+                        "com.huawei.gaussdb.jdbc.Driver",
+                        "com.huawei.gaussdb.jdbc.util.PSQLException");
+        URL classes = type.getProtectionDomain().getCodeSource().getLocation();
+        try (URLClassLoader loader = new URLClassLoader(new URL[] {classes}, parent)) {
+            JdbcDialectFactory factory =
+                    loader.loadClass(type.getName())
+                            .asSubclass(JdbcDialectFactory.class)
+                            .getDeclaredConstructor()
+                            .newInstance();
+            assertThat(factory.acceptsURL("jdbc:gaussdb://localhost:5432/test")).isTrue();
+            assertThat(factory.acceptsURL("jdbc:postgresql://localhost:5432/test")).isFalse();
+        }
     }
 
     @Test
